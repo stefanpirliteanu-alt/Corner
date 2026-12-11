@@ -10,7 +10,7 @@
 header{background:linear-gradient(#3a0606,var(--bg));padding:16px}
 h1{margin:0 0 10px;font:900 1.5rem "Arial Black",Impact,sans-serif;font-style:italic}
 .ctl{display:flex;flex-wrap:wrap;gap:8px}
-input,button{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:9px;font:inherit}
+input,select,button{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:9px;font:inherit}
 button{background:var(--red);border:0;font-weight:700;cursor:pointer}
 #key{flex:1;min-width:180px}
 main{max-width:680px;margin:0 auto;padding:10px}
@@ -30,6 +30,7 @@ table{border-collapse:collapse;width:100%}td{padding:3px 4px;border-bottom:1px s
 .lo{width:22px;height:22px;object-fit:contain;flex:none}
 .lg h2{display:flex;align-items:center;gap:8px}.lg h2 small{margin-left:auto;color:var(--mute);font-weight:400;font-size:.8rem}
 .tm{display:flex;align-items:center;gap:8px;padding:2px 0}
+.tabs{display:flex;gap:6px;margin-top:10px}.tabs button{background:var(--panel);flex:1}.tabs button.on{background:var(--red)}
 </style>
 </head>
 <body>
@@ -41,9 +42,14 @@ table{border-collapse:collapse;width:100%}td{padding:3px 4px;border-bottom:1px s
 <button id="kb" title="Cheia API" style="background:var(--panel)">🔑</button>
 </div>
 <div class="ctl" id="kbox" style="margin-top:8px"><input id="key" type="password" placeholder="Cheia API Bzzoiro"><button id="go">Salvează</button></div>
+<div class="tabs"><button data-t="list" class="on">Meciuri</button><button data-t="top">Top pronosticuri</button></div>
 <div id="tally" style="color:var(--mute);font-size:.85rem;margin-top:8px"></div>
 </header>
-<main><div id="msg">Introdu cheia, alege ziua și apasă Încarcă.</div><div id="list"></div></main>
+<main><div id="vList"><div id="msg">Introdu cheia, alege ziua și apasă Încarcă.</div><div id="list"></div></div>
+<div id="vTop" hidden><div class="lg" style="padding:14px">
+<div style="display:flex;gap:8px;align-items:center"><span style="color:var(--mute)">Maxim</span><select id="maxN"><option>10</option><option selected>25</option><option>50</option></select><span style="color:var(--mute)">meciuri</span><button id="scan" style="margin-left:auto">Scanează</button></div>
+<div id="scanMsg" style="color:var(--mute);font-size:.85rem;margin-top:8px">Scanez meciurile vizibile din lista zilei care nu au început și au cote la cornere. Folosește căutarea ca să alegi ligile.</div>
+</div><div id="top"></div></div></main>
 <script>
 const BASE='https://sports.bzzoiro.com/api/v2/';
 const $=id=>document.getElementById(id);
@@ -125,7 +131,7 @@ async function analyze(ev){
   const hc=x.home_coach||{},ac=x.away_coach||{};
   let h=`<h3>Așezare și stil</h3><div><b>${x.home_team}</b>: ${hc.preferred_formation||'–'} · ${(hc.top_styles||[]).join(', ')||'–'}</div><div><b>${x.away_team}</b>: ${ac.preferred_formation||'–'} · ${(ac.top_styles||[]).join(', ')||'–'}</div>`;
   const [A,B]=await Promise.all([teamCorners(x.home_team_id??x.home_team_obj?.id,x.home_team,x.event_date,'home'),teamCorners(x.away_team_id??x.away_team_obj?.id,x.away_team,x.event_date,'away')]);
-  if(!A||!B){return h+`<h3>Cornere</h3><div class="y">Nu există destule statistici de cornere pentru aceste echipe.</div>`+logHtml()}
+  if(!A||!B){RES[ev.id]=null;return h+`<h3>Cornere</h3><div class="y">Nu există destule statistici de cornere pentru aceste echipe.</div>`+logHtml()}
 
   // cornere așteptate pe echipă: ce produce echipa + ce cedează adversarul
   const lh=(A.cf+B.ca)/2,la=(B.cf+A.ca)/2,lam=lh+la;
@@ -162,6 +168,7 @@ async function analyze(ev){
   if(sk)safe=`<div class="big">${sk.t} cornere</div><div>Cota ${sk.c} · șansă model ${(sk.p*100).toFixed(0)}% · valoare ${sk.e>0?'+':''}${sk.e.toFixed(1)}%</div>`;
   else{const c=LINES.flatMap(l=>{const p=over(lam,l);return[{t:`Peste ${l}`,d:1,l,p},{t:`Sub ${l}`,d:0,l,p:1-p}]}).filter(o=>o.p>=.78&&o.p<=.9).sort((a,b)=>a.p-b.p)[0];
     sk=c||null;safe=c?`<div class="big">${c.t} cornere</div><div>Șansă model ${(c.p*100).toFixed(0)}% · merită doar la cotă peste ${(1/c.p).toFixed(2)}</div>`:`<div class="big y">Fără variantă safe</div>`}
+  RES[ev.id]={pk,sk,conf,ev:x};
   h+=`<div class="pick"><div style="color:var(--mute);font-size:.8rem">PRONOSTICUL MEU · încredere ${conf}</div>${pick}
   <div style="margin-top:6px">Mai multe cornere: <b>${more}</b> (${(pm*100).toFixed(0)}%) · scor cornere probabil ${Math.round(lh)}–${Math.round(la)}</div></div>`;
   h+=`<div class="pick"><div style="color:var(--mute);font-size:.8rem">VARIANTA SAFE</div>${safe}</div>`;
@@ -182,6 +189,34 @@ function grade(b,tot,k){const push=Number.isInteger(b.l)&&tot===b.l,w=b.d?tot>b.
   const f=a=>`${a[0]}/${a[0]+a[1]}${a[0]+a[1]?' ('+Math.round(a[0]/(a[0]+a[1])*100)+'%)':''}${a[2]?' · '+a[2]+' ramb.':''}`;
   $('tally').innerHTML=`Bilanț meciuri deschise · Principal: <b>${f(T.m)}</b> · Safe: <b>${f(T.s)}</b>`;
   return`<b class="${push?'y':w?'g':'r'}">${push?'↺ rambursat':w?'✓ câștigat':'✗ pierdut'}</b>`}
+const RES={};
+document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===b));$('vList').hidden=b.dataset.t!=='list';$('vTop').hidden=b.dataset.t!=='top';if(b.dataset.t==='top')renderTop()});
+$('scan').onclick=async()=>{
+  const now=Date.now(),max=+$('maxN').value;
+  const cand=[...document.querySelectorAll('.m')].filter(m=>m.style.display!=='none').map(m=>EV[m.dataset.id]).filter(e=>e&&new Date(e.event_date).getTime()>now&&!(e.id in RES));
+  if(!cand.length){$('scanMsg').textContent='Niciun meci nou de scanat. Alege o zi cu meciuri neîncepute sau schimbă căutarea.';renderTop();return}
+  $('scan').disabled=true;let checked=0,used=0;
+  for(const e of cand){
+    if(used>=max||checked>=max*3)break;
+    $('scanMsg').textContent=`Verific ${e.home_team} – ${e.away_team} (${used} analizate din ${checked} verificate)…`;
+    const av=await get(`events/${e.id}/availability/`);checked++;
+    if(!(av?.odds_markets||[]).includes('total_corners')){RES[e.id]=null;continue}
+    used++;const html=await analyze(e);
+    const box=document.querySelector(`.m[data-id="${e.id}"] .an`);if(box){box.innerHTML=html;box.dataset.done=1}
+    renderTop();
+  }
+  $('scan').disabled=false;$('scanMsg').textContent=`Gata: ${used} meciuri analizate din ${checked} verificate. Apasă din nou ca să continui cu următoarele.`;renderTop();
+};
+function renderTop(){
+  const R=Object.values(RES).filter(Boolean);
+  const row=(r,b,cl)=>`<div class="m"><div class="row"><div><div>${r.ev.home_team} – ${r.ev.away_team}</div><div style="color:var(--mute);font-size:.8rem">${loc(r.ev.event_date)} · încredere ${r.conf}</div></div><span style="text-align:right">${b.t}<br><b class="${cl}" style="font-weight:400;font-size:.85rem">@${b.c} · ${(b.p*100).toFixed(0)}% · ${b.e>0?'+':''}${b.e.toFixed(1)}%</b></span></div></div>`;
+  const main=R.filter(r=>r.pk?.c).sort((a,b)=>b.pk.e-a.pk.e).slice(0,10);
+  const safe=R.filter(r=>r.sk?.c).sort((a,b)=>b.sk.p-a.sk.p).slice(0,10);
+  const none='<div class="an">Nimic încă. Apasă Scanează.</div>';
+  $('top').innerHTML=`<div class="lg"><h2>💎 Valoare · pronostic principal</h2>${main.map(r=>row(r,r.pk,'g')).join('')||none}</div>
+  <div class="lg"><h2>🛡️ Safe · șansă mare</h2>${safe.map(r=>row(r,r.sk,'')).join('')||none}</div>
+  <div class="an">Format: cotă · șansa modelului · valoarea estimată. Sunt estimări ale modelului, nu garanții: verifică întâi bilanțul pe zilele trecute.</div>`;
+}
 const logHtml=()=>`<details style="margin-top:8px"><summary>Jurnal API</summary><div style="font:12px monospace">${[...new Set(LOG)].join('<br>')}</div></details>`;
 </script>
 </body>
