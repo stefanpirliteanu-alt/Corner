@@ -136,12 +136,20 @@ async function analyze(ev){
   if(!A||!B){RES[ev.id]=null;return h+`<h3>Cornere</h3><div class="y">Nu există destule statistici de cornere pentru aceste echipe.</div>`+logHtml()}
 
   // cornere așteptate pe echipă: ce produce echipa + ce cedează adversarul
-  const lh=(A.cf+B.ca)/2,la=(B.cf+A.ca)/2,lam=lh+la;
+  // 1) statistici „strânse” spre media generală (cu puține meciuri, estimarea e șubredă)
+  const shr=(v,n)=>(v*n+5*3)/(n+3);
+  const lh0=(shr(A.cf,A.n)+shr(B.ca,B.n))/2,la0=(shr(B.cf,B.n)+shr(A.ca,A.n))/2,lamS=lh0+la0;
+  // 2) media pe care o „vede” piața, dedusă din cotele reale ale caselor
+  const rows=list(await get(`odds/?event_id=${ev.id}&market=total_corners&limit=200`));
+  rows.forEach(r=>{const b=bkName(r);if(b)BK.add(b)});fillBk();
+  const lamM=marketMean(rows);
+  // 3) combinăm jumătate statistici, jumătate piață
+  const lam=lamM?(lamS+lamM)/2:lamS,kk=lam/lamS,lh=lh0*kk,la=la0*kk;
   h+=`<h3>Cornere (${A.n} meciuri ${A.src} · ${B.n} meciuri ${B.src})</h3>
   <table><tr><td></td><td>câștigate</td><td>cedate</td><td>așteptate</td></tr>
   <tr><td><b>${x.home_team}</b></td><td>${A.cf.toFixed(1)}</td><td>${A.ca.toFixed(1)}</td><td><b>${lh.toFixed(1)}</b></td></tr>
   <tr><td><b>${x.away_team}</b></td><td>${B.cf.toFixed(1)}</td><td>${B.ca.toFixed(1)}</td><td><b>${la.toFixed(1)}</b></td></tr></table>
-  <div style="margin-top:6px">Total așteptat: <b>${lam.toFixed(1)}</b></div>`;
+  <div style="margin-top:6px">Total așteptat: <b>${lam.toFixed(1)}</b> <span style="color:var(--mute)">(statistici ${lamS.toFixed(1)}${lamM?' · piață '+lamM.toFixed(1):''})</span></div>`;
 
   const LINES=[7.5,8.5,9.5,10.5,11.5,12.5];
   h+=`<h3>Șansele modelului</h3><table>${LINES.map(l=>{const p=over(lam,l);return`<tr><td>Peste ${l}</td><td class="${p>.6?'g':p<.4?'r':'y'}">${(p*100).toFixed(0)}%</td><td>Sub ${(100-p*100).toFixed(0)}%</td></tr>`}).join('')}</table>`;
@@ -151,8 +159,6 @@ async function analyze(ev){
   const pa=1-ph-pd;
 
   // cotele casei pentru cornere
-  const rows=list(await get(`odds/?event_id=${ev.id}&market=total_corners&limit=200`));
-  rows.forEach(r=>{const b=bkName(r);if(b)BK.add(b)});fillBk();
   const bets=mkBets(lam,rows);
 
   const conf=Math.min(A.n,B.n)>=6?'bună':Math.min(A.n,B.n)>=4?'medie':'scăzută';
@@ -214,6 +220,15 @@ $('minC').onchange=$('tgt').onchange=()=>renderTop();
 // dă o șansă cât mai apropiată de 75% (șansă bună, dar încă legată de ce se așteaptă în meci).
 // Nu depinde de nicio setare de cotă.
 const choose=bets=>bets.filter(b=>b.c>=1.1&&b.p>=.6&&b.p<=.88&&b.e>=-6).sort((a,b)=>Math.abs(a.p-.75)-Math.abs(b.p-.75))[0]||null;
+// media de cornere implicită în cotele caselor: linia cea mai echilibrată, fără marja casei
+function marketMean(rows){
+  const L={};rows.forEach(r=>{const ln=+(r.line??r.handicap??r.point??r.total),pr=+(r.decimal_odds??r.odds??r.price),s=String(r.selection??r.outcome??r.name??r.label??'').toLowerCase();
+    if(!ln||!pr)return;const k=/over/.test(s)?'ov':/under/.test(s)?'un':null;if(!k)return;const o=L[ln]=L[ln]||{};if(pr>(o[k]||0))o[k]=pr});
+  const c=Object.entries(L).filter(([l,o])=>o.ov&&o.un).sort((a,b)=>Math.abs(a[1].ov-a[1].un)-Math.abs(b[1].ov-b[1].un))[0];
+  if(!c)return null;const ln=+c[0],o=c[1],po=(1/o.ov)/(1/o.ov+1/o.un);
+  let lo=3,hi=25;for(let i=0;i<40;i++){const m=(lo+hi)/2,r=outc(m,ln,1);if(r.w/(1-r.push)<po)lo=m;else hi=m}
+  return (lo+hi)/2;
+}
 const BK=new Set();
 const bkName=r=>{const b=r.bookmaker_name??r.bookmaker?.name??r.bookmaker_slug??r.bookmaker??r.source;return typeof b==='string'?b:''};
 // pariuri doar din cotele reale ale caselor; dacă ai ales o casă, doar de la ea
