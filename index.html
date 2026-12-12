@@ -160,7 +160,7 @@ async function analyze(ev){
   const more=ph>pa?x.home_team:x.away_team,pm=Math.max(ph,pa);
   RES[ev.id]={pk,lam,rows,conf,ev:x};
   const why=pk?`Modelul așteaptă <b>${lam.toFixed(1)}</b> cornere (${x.home_team} ${lh.toFixed(1)} · ${x.away_team} ${la.toFixed(1)}). Linia ${pk.l} e ${pk.d?'sub':'peste'} media așteptată cu ${Math.abs(lam-pk.l).toFixed(1)}.`:'';
-  h+=`<div class="pick"><div style="color:var(--mute);font-size:.8rem">PRONOSTIC · încredere ${conf}</div>${pk?`<div class="big g">${pk.t} cornere</div><div>Cota <b>${pk.c}</b>${pk.bk?' la <b>'+pk.bk+'</b>':''} · șansă model ${(pk.p*100).toFixed(0)}%</div><div style="margin-top:6px">${why}</div>`:`<div class="big y">Fără pronostic</div><div>${bets.length?'Nicio cotă reală nu are o șansă potrivită (65–88%) în model.':'Nu există cote de cornere pentru acest meci, deci nu propun niciun pariu.'}</div>`}
+  h+=`<div class="pick"><div style="color:var(--mute);font-size:.8rem">PRONOSTIC · încredere ${conf}</div>${pk?`<div class="big g">${pk.t} cornere</div><div>Cota <b>${pk.c}</b>${pk.bk?' la <b>'+pk.bk+'</b>':''} · șansă model ${(pk.p*100).toFixed(0)}%</div><div style="color:var(--mute)">Profitabil pe termen lung doar dacă iese în peste ${(100/pk.c).toFixed(0)}% din cazuri.</div><div style="margin-top:6px">${why}</div>`:`<div class="big y">Fără pronostic</div><div>${bets.length?'Nicio cotă reală nu are o șansă potrivită (60–88%) în model.':'Nu există cote de cornere pentru acest meci, deci nu propun niciun pariu.'}</div>`}
   <div style="margin-top:6px">Mai multe cornere: <b>${more}</b> (${(pm*100).toFixed(0)}%)</div></div>`;
   if(x.status==='finished'){const cc=await cornersOf(ev.id),ch=cc?.[0],ca=cc?.[1];
     if(ch!=null&&ca!=null){const tot=ch+ca,mw=ch==ca?'egal':(ch>ca?x.home_team:x.away_team);
@@ -213,7 +213,7 @@ $('minC').onchange=$('tgt').onchange=()=>renderTop();
 // UN SINGUR PRONOSTIC, ales doar din statistici: dintre liniile REALE ale caselor, cea la care modelul
 // dă o șansă cât mai apropiată de 75% (șansă bună, dar încă legată de ce se așteaptă în meci).
 // Nu depinde de nicio setare de cotă.
-const choose=bets=>bets.filter(b=>b.c>=1.1&&b.p>=.65&&b.p<=.88&&b.e>=-6).sort((a,b)=>Math.abs(a.p-.75)-Math.abs(b.p-.75))[0]||null;
+const choose=bets=>bets.filter(b=>b.c>=1.1&&b.p>=.6&&b.p<=.88&&b.e>=-6).sort((a,b)=>Math.abs(a.p-.75)-Math.abs(b.p-.75))[0]||null;
 const BK=new Set();
 const bkName=r=>{const b=r.bookmaker_name??r.bookmaker?.name??r.bookmaker_slug??r.bookmaker??r.source;return typeof b==='string'?b:''};
 // pariuri doar din cotele reale ale caselor; dacă ai ales o casă, doar de la ea
