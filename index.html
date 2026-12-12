@@ -48,7 +48,7 @@ table{border-collapse:collapse;width:100%}td{padding:3px 4px;border-bottom:1px s
 </header>
 <main><div id="vList"><div id="msg">Introdu cheia, alege ziua și apasă Încarcă.</div><div id="list"></div></div>
 <div id="vTop" hidden><div class="lg" style="padding:14px">
-<div style="display:flex;gap:8px;align-items:center"><span style="color:var(--mute)">Maxim</span><select id="maxN"><option>10</option><option selected>25</option><option>50</option></select><span style="color:var(--mute)">meciuri</span><button id="scan" style="margin-left:auto">Scanează</button></div>
+<div style="display:flex;gap:8px;align-items:center"><span style="color:var(--mute)">Maxim</span><select id="maxN"><option>25</option><option selected>50</option><option>100</option></select><span style="color:var(--mute)">meciuri</span><button id="scan" style="margin-left:auto">Scanează</button></div>
 <div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap"><span style="color:var(--mute)">Cotă minimă în bilet</span><select id="minC"><option>1.10</option><option selected>1.15</option><option>1.20</option><option>1.30</option></select><span style="color:var(--mute)">Bilet la cota</span><select id="tgt"><option>2</option><option selected>3</option><option>5</option><option>10</option></select></div>
 <div id="scanMsg" style="color:var(--mute);font-size:.85rem;margin-top:8px">Scanez meciurile vizibile din lista zilei care nu au început și au cote la cornere. Folosește căutarea ca să alegi ligile.</div>
 </div><div id="top"></div></div></main>
@@ -60,7 +60,7 @@ try{$('key').value=localStorage.getItem('bsdKey')||''}catch(e){}
 const LOG=[];
 async function api(p){
   const r=await fetch(BASE+p,{headers:{Authorization:'Token '+$('key').value.trim()}});
-  LOG.push((r.ok?'✓ ':'✗ ')+p);if(!r.ok)throw new Error(r.status+' la '+p);return r.json();
+  LOG.push((r.ok?'✓ ':'✗ ')+p);if(r.status===429){SCAN_ID++;$('msg').innerHTML='<span class="r">Limita de cereri a fost atinsă. Încearcă mai târziu.</span>'}if(!r.ok)throw new Error(r.status+' la '+p);return r.json();
 }
 const get=async p=>{try{return await api(p)}catch(e){return null}};
 const list=j=>Array.isArray(j)?j:(j?.results||[]);
@@ -94,8 +94,8 @@ async function load(){
     const img=(t,id)=>`<img class="lo" src="${IMG}${t}/${id}/" onerror="this.style.visibility='hidden'">`;
     const lgName=(k,ms)=>LG[k]?.name||ms[0].league_name||'Liga '+k;
     $('msg').textContent=ev.length+' meciuri. Atinge un meci pentru analiza cornerelor.';
-    $('list').innerHTML=Object.entries(by).map(([k,ms])=>`<div class="lg"><h2>${img('league',k)}${lgName(k,ms)}${cty(k)?`<small>${cty(k)}</small>`:''}</h2>${ms.map(e=>`<div class="m" data-id="${e.id}" data-q="${(e.home_team+' '+e.away_team+' '+lgName(k,ms)+' '+cty(k)).toLowerCase().replace(/"/g,'')}"><button class="row"><div><div class="tm">${img('team',e.home_team_id??e.home_team_obj?.id)}${e.home_team}</div><div class="tm">${img('team',e.away_team_id??e.away_team_obj?.id)}${e.away_team}</div></div><span>${e.home_score!=null?e.home_score+' - '+e.away_score:loc(e.event_date)}</span></button><div class="an" hidden></div></div>`).join('')}</div>`).join('');
-    filter();
+    $('list').innerHTML=Object.entries(by).map(([k,ms])=>`<div class="lg"><h2>${img('league',k)}${lgName(k,ms)}${cty(k)?`<small>${cty(k)}</small>`:''}</h2>${ms.map(e=>`<div class="m" data-id="${e.id}" data-q="${(e.home_team+' '+e.away_team+' '+lgName(k,ms)+' '+cty(k)).toLowerCase().replace(/"/g,'')}"><button class="row"><div><div class="tm">${img('team',e.home_team_id??e.home_team_obj?.id)}${e.home_team}</div><div class="tm">${img('team',e.away_team_id??e.away_team_obj?.id)}${e.away_team}</div><div id="pk-${e.id}" style="font-size:.82rem;margin-top:4px;color:var(--green)"></div></div><span>${e.home_score!=null?e.home_score+' - '+e.away_score:loc(e.event_date)}</span></button><div class="an" hidden></div></div>`).join('')}</div>`).join('');
+    filter();scanAll();
   }catch(err){$('msg').innerHTML=`<span class="r">Eroare: ${err.message}</span>. Verifică cheia API.`}
 };
 
@@ -103,7 +103,7 @@ $('list').onclick=async e=>{
   const b=e.target.closest('.row');if(!b)return;
   const m=b.parentNode,box=m.querySelector('.an');box.hidden=!box.hidden;
   if(box.hidden||box.dataset.done)return;box.textContent='Analizez cornerele…';
-  box.innerHTML=await analyze(EV[m.dataset.id]);box.dataset.done=1;if(CS[m.dataset.id])b.querySelector('span').textContent=CS[m.dataset.id];
+  box.innerHTML=await analyze(EV[m.dataset.id]);box.dataset.done=1;setRowPick(m.dataset.id);if(CS[m.dataset.id])b.querySelector('span').textContent=CS[m.dataset.id];
 };
 
 // medii de cornere din ultimele 8 meciuri terminate (90 de zile)
@@ -169,7 +169,7 @@ async function analyze(ev){
   h+=`<div class="pick"><div style="color:var(--mute);font-size:.8rem">PRONOSTIC · încredere ${conf}</div>${pk?`<div class="big g">${pk.t} cornere</div><div>Cota <b>${pk.c}</b>${pk.bk?' la <b>'+pk.bk+'</b>':''} · șansă model ${(pk.p*100).toFixed(0)}%</div><div style="color:var(--mute)">Profitabil pe termen lung doar dacă iese în peste ${(100/pk.c).toFixed(0)}% din cazuri.</div><div style="margin-top:6px">${why}</div>`:`<div class="big y">Fără pronostic</div><div>${bets.length?'Nicio cotă reală nu are o șansă potrivită (60–88%) în model.':'Nu există cote de cornere pentru acest meci, deci nu propun niciun pariu.'}</div>`}
   <div style="margin-top:6px">Mai multe cornere: <b>${more}</b> (${(pm*100).toFixed(0)}%)</div></div>`;
   if(x.status==='finished'){const cc=await cornersOf(ev.id),ch=cc?.[0],ca=cc?.[1];
-    if(ch!=null&&ca!=null){const tot=ch+ca,mw=ch==ca?'egal':(ch>ca?x.home_team:x.away_team);
+    if(ch!=null&&ca!=null){const tot=ch+ca;if(RES[ev.id])RES[ev.id].tot=tot;const mw=ch==ca?'egal':(ch>ca?x.home_team:x.away_team);
       h+=`<div class="pick"><div style="color:var(--mute);font-size:.8rem">REZULTAT FINAL LA CORNERE</div><div class="big">${ch} – ${ca} <span style="font-size:1rem">(total ${tot})</span></div>
       <div>Model: ${lam.toFixed(1)} așteptate · diferență ${tot-lam>0?'+':''}${(tot-lam).toFixed(1)}</div>
       ${pk?`<div>Pronostic ${pk.t}: ${grade(pk,tot,'m')}</div>`:''}
@@ -187,22 +187,34 @@ function grade(b,tot,k){const push=Number.isInteger(b.l)&&tot===b.l,w=b.d?tot>b.
   return`<b class="${push?'y':w?'g':'r'}">${push?'↺ rambursat':w?'✓ câștigat':'✗ pierdut'}</b>`}
 const RES={};
 document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===b));$('vList').hidden=b.dataset.t!=='list';$('vTop').hidden=b.dataset.t!=='top';if(b.dataset.t==='top')renderTop()});
-$('scan').onclick=async()=>{
-  const now=Date.now(),max=+$('maxN').value;
-  const cand=[...document.querySelectorAll('.m')].filter(m=>m.style.display!=='none').map(m=>EV[m.dataset.id]).filter(e=>e&&new Date(e.event_date).getTime()>now&&!(e.id in RES));
-  if(!cand.length){$('scanMsg').textContent='Niciun meci nou de scanat. Alege o zi cu meciuri neîncepute sau schimbă căutarea.';renderTop();return}
+let SCAN_ID=0;
+function setRowPick(id){
+  const el=document.getElementById('pk-'+id);if(!el||!(id in RES))return;const r=RES[id];
+  if(!r||!r.pk){el.innerHTML='<span style="color:var(--mute)">– '+(r?'fără pronostic':'fără cote sau date')+'</span>';return}
+  const p=r.pk;let v='';if(r.tot!=null){const push=Number.isInteger(p.l)&&r.tot===p.l,w=p.d?r.tot>p.l:r.tot<p.l;v=push?' ↺':w?' ✓':' ✗'}
+  el.innerHTML=`🎯 <b>${p.t}</b> @${p.c}${p.bk?' ('+p.bk+')':''} · ${(p.p*100).toFixed(0)}%${v}`;
+}
+// analizează automat meciurile vizibile din zi (doar cele cu cote la cornere)
+async function scanAll(){
+  const my=++SCAN_ID,max=+$('maxN').value;
+  const cand=[...document.querySelectorAll('.m')].filter(m=>m.style.display!=='none').map(m=>EV[m.dataset.id]).filter(e=>e&&!(e.id in RES));
+  if(!cand.length){$('scanMsg').textContent='Nimic nou de analizat.';renderTop();return}
   $('scan').disabled=true;let checked=0,used=0;
   for(const e of cand){
+    if(my!==SCAN_ID)return;
     if(used>=max||checked>=max*3)break;
-    $('scanMsg').textContent=`Verific ${e.home_team} – ${e.away_team} (${used} analizate din ${checked} verificate)…`;
+    const m=`Analizez ${e.home_team} – ${e.away_team} (${used} analizate, ${checked} verificate)…`;$('scanMsg').textContent=m;$('msg').textContent=m;
     const av=await get(`events/${e.id}/availability/`);checked++;
-    if(!(av?.odds_markets||[]).includes('total_corners')){RES[e.id]=null;continue}
+    if(!(av?.odds_markets||[]).includes('total_corners')){RES[e.id]=null;setRowPick(e.id);continue}
     used++;const html=await analyze(e);
     const box=document.querySelector(`.m[data-id="${e.id}"] .an`);if(box){box.innerHTML=html;box.dataset.done=1}
-    renderTop();
+    setRowPick(e.id);renderTop();
   }
-  $('scan').disabled=false;$('scanMsg').textContent=`Gata: ${used} meciuri analizate din ${checked} verificate. Apasă din nou ca să continui cu următoarele.`;renderTop();
-};
+  if(my!==SCAN_ID)return;
+  $('scan').disabled=false;const fin=`Gata: ${used} meciuri analizate din ${checked} verificate. Apasă Scanează pentru următoarele.`;
+  $('scanMsg').textContent=fin;$('msg').textContent=fin;renderTop();
+}
+$('scan').onclick=scanAll;
 function renderTop(){
   const R=Object.values(RES).filter(Boolean);
   const row=(r,b,cl)=>`<div class="m"><div class="row"><div><div>${r.ev.home_team} – ${r.ev.away_team}</div><div style="color:var(--mute);font-size:.8rem">${loc(r.ev.event_date)} · încredere ${r.conf}</div></div><span style="text-align:right">${b.t}<br><b class="${cl}" style="font-weight:400;font-size:.85rem">@${b.c}${b.bk?' ('+b.bk+')':''} · șansă ${(b.p*100).toFixed(0)}%</b></span></div></div>`;
