@@ -39,6 +39,7 @@ table{border-collapse:collapse;width:100%}td{padding:3px 4px;border-bottom:1px s
 <div class="ctl">
 <input id="day" type="date">
 <input id="q" type="search" placeholder="Caută ligă, țară sau echipă" style="flex:1;min-width:140px">
+<select id="bk" style="max-width:150px"><option value="">Toate casele</option></select>
 <button id="kb" title="Cheia API" style="background:var(--panel)">🔑</button>
 </div>
 <div class="ctl" id="kbox" style="margin-top:8px"><input id="key" type="password" placeholder="Cheia API Bzzoiro"><button id="go">Salvează</button></div>
@@ -48,7 +49,7 @@ table{border-collapse:collapse;width:100%}td{padding:3px 4px;border-bottom:1px s
 <main><div id="vList"><div id="msg">Introdu cheia, alege ziua și apasă Încarcă.</div><div id="list"></div></div>
 <div id="vTop" hidden><div class="lg" style="padding:14px">
 <div style="display:flex;gap:8px;align-items:center"><span style="color:var(--mute)">Maxim</span><select id="maxN"><option>10</option><option selected>25</option><option>50</option></select><span style="color:var(--mute)">meciuri</span><button id="scan" style="margin-left:auto">Scanează</button></div>
-<div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap"><span style="color:var(--mute)">Cotă minimă/selecție</span><select id="minC"><option>1.10</option><option selected>1.15</option><option>1.20</option><option>1.30</option></select><span style="color:var(--mute)">Bilet la cota</span><select id="tgt"><option>2</option><option selected>3</option><option>5</option><option>10</option></select></div>
+<div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap"><span style="color:var(--mute)">Cotă minimă în bilet</span><select id="minC"><option>1.10</option><option selected>1.15</option><option>1.20</option><option>1.30</option></select><span style="color:var(--mute)">Bilet la cota</span><select id="tgt"><option>2</option><option selected>3</option><option>5</option><option>10</option></select></div>
 <div id="scanMsg" style="color:var(--mute);font-size:.85rem;margin-top:8px">Scanez meciurile vizibile din lista zilei care nu au început și au cote la cornere. Folosește căutarea ca să alegi ligile.</div>
 </div><div id="top"></div></div></main>
 <script>
@@ -143,55 +144,40 @@ async function analyze(ev){
   <div style="margin-top:6px">Total așteptat: <b>${lam.toFixed(1)}</b></div>`;
 
   const LINES=[7.5,8.5,9.5,10.5,11.5,12.5];
-  h+=`<table style="margin-top:6px">${LINES.map(l=>{const p=over(lam,l);return`<tr><td>Peste ${l}</td><td class="${p>.6?'g':p<.4?'r':'y'}">${(p*100).toFixed(0)}%</td><td>cotă corectă ${(1/p).toFixed(2)}</td><td>Sub ${(100-p*100).toFixed(0)}%</td></tr>`}).join('')}</table>`;
+  h+=`<h3>Șansele modelului</h3><table>${LINES.map(l=>{const p=over(lam,l);return`<tr><td>Peste ${l}</td><td class="${p>.6?'g':p<.4?'r':'y'}">${(p*100).toFixed(0)}%</td><td>Sub ${(100-p*100).toFixed(0)}%</td></tr>`}).join('')}</table>`;
 
   // cine are mai multe cornere
   let ph=0,pd=0;for(let i=0;i<30;i++)for(let j=0;j<30;j++){const p=pmf(lh,i)*pmf(la,j);if(i>j)ph+=p;else if(i==j)pd+=p}
   const pa=1-ph-pd;
 
   // cotele casei pentru cornere
-  const rows=list(await get(`odds/?event_id=${ev.id}&market=total_corners&limit=200`)),Lb={};
-  rows.forEach(r=>{const ln=+(r.line??r.handicap??r.point??r.total),pr=+(r.decimal_odds??r.odds??r.price),s=String(r.selection??r.outcome??r.name??r.label??'').toLowerCase();
-    if(!ln||!pr)return;const o=Lb[ln]=Lb[ln]||{};if(/over/.test(s))o.ov=Math.max(o.ov||0,pr);if(/under/.test(s))o.un=Math.max(o.un||0,pr)});
-  const bets=[];Object.entries(Lb).forEach(([l,o])=>{[[1,o.ov,'Peste'],[0,o.un,'Sub']].forEach(([d,c,n])=>{if(!c)return;const r=outc(lam,+l,d),p=r.w/(1-r.push);bets.push({t:`${n} ${l}`,d,l:+l,p,push:r.push,c,e:(r.w*c+r.push-1)*100})})});
-  bets.sort((a,b)=>b.e-a.e);
+  const rows=list(await get(`odds/?event_id=${ev.id}&market=total_corners&limit=200`));
+  rows.forEach(r=>{const b=bkName(r);if(b)BK.add(b)});fillBk();
+  const bets=mkBets(lam,rows);
 
-  // pronosticul
   const conf=Math.min(A.n,B.n)>=6?'bună':Math.min(A.n,B.n)>=4?'medie':'scăzută';
-  let pick,pk=null;
-  const val=bets.filter(b=>b.p>=.35&&b.p<=.75&&b.e>5);if(val.length)pk=val[0],pick=`<div class="big g">${val[0].t} cornere</div><div>Cota ${val[0].c} · șansă model ${(val[0].p*100).toFixed(0)}% · valoare <b class="g">+${val[0].e.toFixed(1)}%</b></div>`;
-  else{const c=LINES.map(l=>({l,p:over(lam,l)})).flatMap(o=>[{t:`Peste ${o.l}`,d:1,l:o.l,p:o.p},{t:`Sub ${o.l}`,d:0,l:o.l,p:1-o.p}]).filter(o=>o.p>=.62&&o.p<=.8).sort((a,b)=>Math.abs(a.p-.7)-Math.abs(b.p-.7))[0];
-    pk=c||null;pick=c?`<div class="big">${c.t} cornere</div><div>Șansă model ${(c.p*100).toFixed(0)}% · merită doar la cotă peste ${(1.05/c.p).toFixed(2)}</div>`:`<div class="big y">Fără pronostic clar</div><div>Totalul e prea aproape de liniile obișnuite.</div>`;
-    if(bets.length)pick+=`<div>Nicio cotă nu oferă valoare peste 5% în zona sigură a modelului.</div>`}
+  const pk=choose(bets);
   const more=ph>pa?x.home_team:x.away_team,pm=Math.max(ph,pa);
-  // VARIANTA SAFE: șansă mare (75–93%), fără valoare negativă la cotă
-  let sk=bets.filter(b=>b.p>=.75&&b.p<=.93&&b.e>=-1).sort((a,b)=>Math.abs(a.p-.82)-Math.abs(b.p-.82))[0]||null,safe;
-  if(sk)safe=`<div class="big">${sk.t} cornere</div><div>Cota ${sk.c} · șansă model ${(sk.p*100).toFixed(0)}% · valoare ${sk.e>0?'+':''}${sk.e.toFixed(1)}%</div>`;
-  else{const c=LINES.flatMap(l=>{const p=over(lam,l);return[{t:`Peste ${l}`,d:1,l,p},{t:`Sub ${l}`,d:0,l,p:1-p}]}).filter(o=>o.p>=.78&&o.p<=.9).sort((a,b)=>a.p-b.p)[0];
-    sk=c||null;safe=c?`<div class="big">${c.t} cornere</div><div>Șansă model ${(c.p*100).toFixed(0)}% · merită doar la cotă peste ${(1/c.p).toFixed(2)}</div>`:`<div class="big y">Fără variantă safe</div>`}
-  // CEL MAI SIGUR: cea mai mare șansă dintre cotele reale, cu cota de cel puțin 1.15
-  const sg=bets.filter(b=>b.c>=1.15&&b.p<=.97).sort((a,b)=>b.p-a.p)[0]||null;
-  RES[ev.id]={pk,sk,sg,bets,conf,ev:x};
-  h+=`<div class="pick"><div style="color:var(--mute);font-size:.8rem">PRONOSTICUL MEU · încredere ${conf}</div>${pick}
-  <div style="margin-top:6px">Mai multe cornere: <b>${more}</b> (${(pm*100).toFixed(0)}%) · scor cornere probabil ${Math.round(lh)}–${Math.round(la)}</div></div>`;
-  h+=`<div class="pick"><div style="color:var(--mute);font-size:.8rem">VARIANTA SAFE</div>${safe}</div>`;
-  h+=`<div class="pick"><div style="color:var(--mute);font-size:.8rem">🎯 CEL MAI SIGUR · pentru bilete</div>${sg?`<div class="big g">${sg.t} cornere</div><div>Cota ${sg.c} · șansă model ${(sg.p*100).toFixed(0)}%</div>`:'<div class="big y">Nicio cotă de minim 1.15</div>'}</div>`;
+  RES[ev.id]={pk,lam,rows,conf,ev:x};
+  const why=pk?`Modelul așteaptă <b>${lam.toFixed(1)}</b> cornere (${x.home_team} ${lh.toFixed(1)} · ${x.away_team} ${la.toFixed(1)}). Linia ${pk.l} e ${pk.d?'sub':'peste'} media așteptată cu ${Math.abs(lam-pk.l).toFixed(1)}.`:'';
+  h+=`<div class="pick"><div style="color:var(--mute);font-size:.8rem">PRONOSTIC · încredere ${conf}</div>${pk?`<div class="big g">${pk.t} cornere</div><div>Cota <b>${pk.c}</b>${pk.bk?' la <b>'+pk.bk+'</b>':''} · șansă model ${(pk.p*100).toFixed(0)}%</div><div style="margin-top:6px">${why}</div>`:`<div class="big y">Fără pronostic</div><div>${bets.length?'Nicio cotă reală nu are o șansă potrivită (65–88%) în model.':'Nu există cote de cornere pentru acest meci, deci nu propun niciun pariu.'}</div>`}
+  <div style="margin-top:6px">Mai multe cornere: <b>${more}</b> (${(pm*100).toFixed(0)}%)</div></div>`;
   if(x.status==='finished'){const cc=await cornersOf(ev.id),ch=cc?.[0],ca=cc?.[1];
     if(ch!=null&&ca!=null){const tot=ch+ca,mw=ch==ca?'egal':(ch>ca?x.home_team:x.away_team);
       h+=`<div class="pick"><div style="color:var(--mute);font-size:.8rem">REZULTAT FINAL LA CORNERE</div><div class="big">${ch} – ${ca} <span style="font-size:1rem">(total ${tot})</span></div>
       <div>Model: ${lam.toFixed(1)} așteptate · diferență ${tot-lam>0?'+':''}${(tot-lam).toFixed(1)}</div>
-      ${pk?`<div>Principal ${pk.t}: ${grade(pk,tot,'m')}</div>`:''}${sk?`<div>Safe ${sk.t}: ${grade(sk,tot,'s')}</div>`:''}${sg?`<div>Sigur ${sg.t}: ${grade(sg,tot,'g')}</div>`:''}
+      ${pk?`<div>Pronostic ${pk.t}: ${grade(pk,tot,'m')}</div>`:''}
       <div>Mai multe cornere: ${mw} ${mw===more?'<b class="g">✓</b>':mw==='egal'?'':'<b class="r">✗</b>'}</div></div>`;
       CS[ev.id]=`${ch}–${ca} ⛳`}
     else h+=`<div class="y" style="margin-top:8px">Meciul nu are cornere raportate.</div>`}
-  if(bets.length)h+=`<h3>Cote cornere găsite</h3><table>${bets.slice(0,6).map(b=>`<tr><td>${b.t}</td><td>@ ${b.c}</td><td class="${b.e>5?'g':b.e<0?'r':'y'}">${b.e>0?'+':''}${b.e.toFixed(1)}%</td></tr>`).join('')}</table>`;
+  if(bets.length)h+=`<h3>Cote reale de la case</h3><table>${[...bets].sort((x,y)=>x.l-y.l||y.d-x.d).slice(0,12).map(b=>`<tr><td>${b.t}</td><td>@ ${b.c}</td><td style="color:var(--mute)">${b.bk||'–'}</td><td>${(b.p*100).toFixed(0)}%</td></tr>`).join('')}</table>`;
   return h+logHtml();
 }
 showKey(!$('key').value.trim());if($('key').value.trim())load();
 const T={m:[0,0,0],s:[0,0,0],g:[0,0,0]};
 function grade(b,tot,k){const push=Number.isInteger(b.l)&&tot===b.l,w=b.d?tot>b.l:tot<b.l;T[k][push?2:w?0:1]++;
   const f=a=>`${a[0]}/${a[0]+a[1]}${a[0]+a[1]?' ('+Math.round(a[0]/(a[0]+a[1])*100)+'%)':''}${a[2]?' · '+a[2]+' ramb.':''}`;
-  $('tally').innerHTML=`Bilanț meciuri deschise · Principal: <b>${f(T.m)}</b> · Safe: <b>${f(T.s)}</b> · Sigur: <b>${f(T.g)}</b>`;
+  $('tally').innerHTML=`Bilanț pronosticuri (meciuri deschise): <b>${f(T.m)}</b>`;
   return`<b class="${push?'y':w?'g':'r'}">${push?'↺ rambursat':w?'✓ câștigat':'✗ pierdut'}</b>`}
 const RES={};
 document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('on',x===b));$('vList').hidden=b.dataset.t!=='list';$('vTop').hidden=b.dataset.t!=='top';if(b.dataset.t==='top')renderTop()});
@@ -213,21 +199,35 @@ $('scan').onclick=async()=>{
 };
 function renderTop(){
   const R=Object.values(RES).filter(Boolean);
-  const row=(r,b,cl)=>`<div class="m"><div class="row"><div><div>${r.ev.home_team} – ${r.ev.away_team}</div><div style="color:var(--mute);font-size:.8rem">${loc(r.ev.event_date)} · încredere ${r.conf}</div></div><span style="text-align:right">${b.t}<br><b class="${cl}" style="font-weight:400;font-size:.85rem">@${b.c} · ${(b.p*100).toFixed(0)}% · ${b.e>0?'+':''}${b.e.toFixed(1)}%</b></span></div></div>`;
-  const main=R.filter(r=>r.pk?.c).sort((a,b)=>b.pk.e-a.pk.e).slice(0,10);
-  const safe=R.filter(r=>r.sk?.c).sort((a,b)=>b.sk.p-a.sk.p).slice(0,10);
+  const row=(r,b,cl)=>`<div class="m"><div class="row"><div><div>${r.ev.home_team} – ${r.ev.away_team}</div><div style="color:var(--mute);font-size:.8rem">${loc(r.ev.event_date)} · încredere ${r.conf}</div></div><span style="text-align:right">${b.t}<br><b class="${cl}" style="font-weight:400;font-size:.85rem">@${b.c}${b.bk?' ('+b.bk+')':''} · șansă ${(b.p*100).toFixed(0)}%</b></span></div></div>`;
   const none='<div class="an">Nimic încă. Apasă Scanează.</div>';
   const minC=+$('minC').value,tgt=+$('tgt').value;
-  const legs=R.filter(r=>r.conf!=='scăzută').map(r=>({...r,b:(r.bets||[]).filter(b=>b.c>=minC&&b.p<=.97).sort((a,b)=>b.p-a.p)[0]})).filter(x=>x.b).sort((a,b)=>b.b.p-a.b.p);
+  const legs=R.filter(r=>r.conf!=='scăzută').map(r=>({...r,b:choose(r.rows?mkBets(r.lam,r.rows):[])})).filter(x=>x.b&&x.b.c>=minC).sort((a,b)=>b.b.p-a.b.p);
   let odds=1,prob=1;const tk=[];for(const x of legs){if(odds>=tgt)break;tk.push(x);odds*=x.b.c;prob*=x.b.p}
   const ticket=tk.length?tk.map(x=>row(x,x.b,'g')).join('')+`<div class="an"><b>Cotă totală ${odds.toFixed(2)}</b> · ${tk.length} selecții · șansă model <b class="${prob>=.5?'g':prob>=.3?'y':'r'}">${(prob*100).toFixed(0)}%</b>${odds<tgt?'<br><span class="y">Nu sunt destule meciuri scanate pentru cota țintă. Scanează mai multe.</span>':''}</div>`:none;
   $('top').innerHTML=`<div class="lg"><h2>🎟️ Bilet propus · cota ${tgt}</h2>${ticket}</div>
-  <div class="lg"><h2>🎯 Cele mai sigure selecții</h2>${legs.slice(0,10).map(x=>row(x,x.b,'g')).join('')||none}</div>
-  <div class="lg"><h2>💎 Valoare · pronostic principal</h2>${main.map(r=>row(r,r.pk,'g')).join('')||none}</div>
-  <div class="lg"><h2>🛡️ Safe · șansă mare</h2>${safe.map(r=>row(r,r.sk,'')).join('')||none}</div>
-  <div class="an">Format: cotă · șansa modelului · valoarea estimată. Sunt estimări ale modelului, nu garanții: verifică întâi bilanțul pe zilele trecute.</div>`;
+  <div class="lg"><h2>📋 Toate pronosticurile · după șansă</h2>${legs.map(x=>row(x,x.b,'')).join('')||none}</div>
+  <div class="an">Toate cotele sunt reale, din feed-ul caselor (numele casei apare în paranteză). Șansele sunt estimări ale modelului, nu garanții.</div>`;
 }
 $('minC').onchange=$('tgt').onchange=()=>renderTop();
+// UN SINGUR PRONOSTIC, ales doar din statistici: dintre liniile REALE ale caselor, cea la care modelul
+// dă o șansă cât mai apropiată de 75% (șansă bună, dar încă legată de ce se așteaptă în meci).
+// Nu depinde de nicio setare de cotă.
+const choose=bets=>bets.filter(b=>b.c>=1.1&&b.p>=.65&&b.p<=.88&&b.e>=-6).sort((a,b)=>Math.abs(a.p-.75)-Math.abs(b.p-.75))[0]||null;
+const BK=new Set();
+const bkName=r=>{const b=r.bookmaker_name??r.bookmaker?.name??r.bookmaker_slug??r.bookmaker??r.source;return typeof b==='string'?b:''};
+// pariuri doar din cotele reale ale caselor; dacă ai ales o casă, doar de la ea
+function mkBets(lam,rows){
+  const sel=$('bk').value,L={};
+  rows.forEach(r=>{const bk=bkName(r);if(sel&&bk!==sel)return;
+    const ln=+(r.line??r.handicap??r.point??r.total),pr=+(r.decimal_odds??r.odds??r.price),s=String(r.selection??r.outcome??r.name??r.label??'').toLowerCase();
+    if(!ln||!pr)return;const k=/over/.test(s)?'ov':/under/.test(s)?'un':null;if(!k)return;const o=L[ln]=L[ln]||{};if(pr>(o[k]?.c||0))o[k]={c:pr,bk}});
+  const bets=[];Object.entries(L).forEach(([l,o])=>{[[1,o.ov,'Peste'],[0,o.un,'Sub']].forEach(([d,q,n])=>{if(!q)return;const r=outc(lam,+l,d),p=r.w/(1-r.push);bets.push({t:`${n} ${l}`,d,l:+l,p,push:r.push,c:q.c,bk:q.bk,e:(r.w*q.c+r.push-1)*100})})});
+  return bets.sort((a,b)=>b.e-a.e);
+}
+function fillBk(){const s=$('bk'),have=[...s.options].map(o=>o.value);[...BK].sort().forEach(b=>{if(!have.includes(b)){const o=document.createElement('option');o.value=o.textContent=b;s.appendChild(o)}});
+  if(!s.dataset.init){let p='';try{p=localStorage.getItem('bsdBk')||''}catch(e){}if(p&&BK.has(p)){s.value=p;s.dataset.init=1}}}
+$('bk').onchange=()=>{try{localStorage.setItem('bsdBk',$('bk').value)}catch(e){}$('bk').dataset.init=1;renderTop()};
 const logHtml=()=>`<details style="margin-top:8px"><summary>Jurnal API</summary><div style="font:12px monospace">${[...new Set(LOG)].join('<br>')}</div></details>`;
 </script>
 </body>
